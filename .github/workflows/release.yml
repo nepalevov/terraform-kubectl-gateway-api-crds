@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.tf"
+      - "manifests/**" # If only a vendored Gateway API version w/o Terraform changes
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    # Skip running release workflow on forks
+    if: github.repository_owner == 'nepalevov'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26 # semantic-release 26 requires >= 26.13
+      - name: Release
+        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
+        with:
+          semantic_version: 26
+          extra_plugins: |
+            @semantic-release/changelog@8
+            @semantic-release/git@12
+        env:
+          GITHUB_TOKEN: ${{ secrets.ACTIONS_TOKEN }} # A PAT or GitHub App token: default GITHUB_TOKEN cat push (CHANGELOG.md) to protected branch

@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: module-version
+    attributes:
+      label: Module version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: terraform-version
+    attributes:
+      label: Terraform / OpenTofu version
+      placeholder: "Terraform 1.9.8"
+    validations:
+      required: true
+  - type: input
+    id: provider-version
+    attributes:
+      label: "`alekc/kubectl` provider version"
+      placeholder: "2.1.3"
+    validations:
+      required: true
+  - type: input
+    id: kubernetes-version
+    attributes:
+      label: Kubernetes version and distribution
+      description: For example EKS, GKE, kind.
+      placeholder: "1.31 (EKS)"
+    validations:
+      required: true
+  - type: textarea
+    id: module-call
+    attributes:
+      label: Module call
+      description: Minimal module call (with all variables and outputs) that reproduces the issue. Do not paste secrets.
+      render: hcl
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Plan / apply output
+      description: The relevant part of the output. Do not paste secrets.
+      render: text
+  - type: textarea
+    id: previous-owner
+    attributes:
+      label: Were the CRDs installed or managed by something else before?
+      description: Helm chart of a gateway controller, `kubectl apply`, a cloud provider, another Terraform stack...
