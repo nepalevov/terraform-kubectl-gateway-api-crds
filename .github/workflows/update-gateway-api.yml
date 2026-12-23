@@ -1,0 +1,71 @@
+name: Update Gateway API
+
+# Checks for a new stable Gateway API releases and and opens (or refreshes) a single PR
+
+on:
+  schedule:
+    - cron: "0 0 * * 0" # 00:00 on Sunday
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Vendor specific release (vX.Y.Z). Leave empty to discover new stable releases
+        type: string
+        required: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: Vendor new releases
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write # notify-workflow-error-action
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Vendor
+        id: vendor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: ./scripts/vendor.sh ${VERSION:+"${VERSION}"}
+      - name: Prepare PR
+        id: pr
+        if: steps.vendor.outputs.versions != ''
+        env:
+          VERSIONS: ${{ steps.vendor.outputs.versions }}
+        run: |
+          echo "title=feat(deps): Add Gateway API ${VERSIONS//,/, }" >>"${GITHUB_OUTPUT}"
+          {
+            echo "Vendor new Gateway API versions:"
+            echo
+            echo "| Version | SHA-256 |"
+            echo "| ------- | ------- |"
+            for v in ${VERSIONS//,/ }; do
+              echo "| [${v}](https://github.com/kubernetes-sigs/gateway-api/releases/tag/${v}) | $(jq -r --arg v "${v}" '.versions[$v].sha256' manifests/index.json) |"
+            done
+          } >pr-body.md
+      - name: Create or update PR
+        if: steps.vendor.outputs.versions != ''
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.ACTIONS_TOKEN }} # A PAT or GitHub App token: PRs created with the default GITHUB_TOKEN do not trigger the pull_request workflows
+          branch: automation/update-gateway-api
+          delete-branch: true
+          title: ${{ steps.pr.outputs.title }}
+          commit-message: ${{ steps.pr.outputs.title }}
+          body-path: pr-body.md
+          add-paths: manifests/
+      - name: Notify on failure
+        if: always() && github.event_name == 'schedule'
+        uses: suzuki-shunsuke/notify-workflow-error-action@e5e8817e62eb122231d162dbc8309c4d05a21b2e # v0.1.0
+        with:
+          issue_number: ${{ vars.NOTIFY_ISSUE_NUMBER || '1' }}
+          status: ${{ job.status }}

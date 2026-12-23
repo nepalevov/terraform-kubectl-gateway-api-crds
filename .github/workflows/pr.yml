@@ -1,0 +1,142 @@
+name: PR
+
+# stage 1: lint, validate, quick tests
+# stage 2: integration tests against a real cluster (kind)
+# gate: single job to require in branch protection ("PR checks")
+
+on:
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_DOCS_VERSION: v0.25.1
+  TFLINT_VERSION: v0.66.0
+  PRE_COMMIT_VERSION: 4.7.0
+
+jobs:
+  lint:
+    name: Lint (pre-commit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false # We don't use step outputs but expect the raw output of `terraform` in pre-commit hooks
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+      - name: Install terraform-docs
+        run: |
+          curl --fail --silent --show-error --location \
+            "https://github.com/terraform-docs/terraform-docs/releases/download/${TERRAFORM_DOCS_VERSION}/terraform-docs-${TERRAFORM_DOCS_VERSION}-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin terraform-docs
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - name: Install pre-commit
+        run: pip install "pre-commit==${PRE_COMMIT_VERSION}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Run pre-commit
+        run: pre-commit run --all-files --show-diff-on-failure --color=always
+
+  vendored-manifests:
+    name: Vendored manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check manifests consistency
+        run: ./scripts/vendor.sh --check "origin/${GITHUB_BASE_REF}"
+      - name: Find added manifests
+        id: added
+        run: |
+          files="$(git diff --name-only --diff-filter=A "origin/${GITHUB_BASE_REF}" -- 'manifests/v*.yaml' | tr '\n' ' ')"
+          echo "files=${files}" >>"${GITHUB_OUTPUT}"
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        if: steps.added.outputs.files != ''
+      - name: Dry-run added manifests
+        if: steps.added.outputs.files != ''
+        env:
+          FILES: ${{ steps.added.outputs.files }}
+        run: |
+          for file in ${FILES}; do
+            echo "== ${file}"
+            kubectl apply --server-side --dry-run=server -f "${file}"
+          done
+
+  unit-tests:
+    name: Terraform unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: |
+          terraform init -backend=false -input=false
+          terraform test
+
+  integration-tests:
+    name: Integration tests (${{ matrix.name }})
+    needs: [lint, vendored-manifests, unit-tests]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the minimum supported Kubernetes version (ValidatingAdmissionPolicy is GA in 1.30)
+          - name: Kubernetes 1.30
+            kind_version: v0.29.0 # latest kind release with pre-built node image for Kubernetes 1.30
+            node_image: kindest/node:v1.30.13@sha256:397209b3d947d154f6641f2d0ce8d473732bd91c87d9575ade99049aa33cd648
+          # kind's current default node image
+          - name: Kubernetes latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: ${{ matrix.kind_version }}
+          node_image: ${{ matrix.node_image }}
+          cluster_name: terraform-testing # tests expect the "kind-terraform-testing" context exactly
+      - name: Integration tests (terraform test)
+        run: |
+          terraform init -backend=false -input=false -test-directory=tests/integration
+          terraform test -test-directory=tests/integration
+
+  checks:
+    name: PR checks gate
+    if: always()
+    needs:
+      - lint
+      - vendored-manifests
+      - unit-tests
+      - integration-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "${RESULTS}"
+          jq -e 'all(. == "success")' <<<"${RESULTS}" >/dev/null
