@@ -1,3 +1,14 @@
+resource "terraform_data" "checksum" {
+  count = var.create ? 1 : 0
+
+  lifecycle {
+    precondition {
+      condition     = local.verified
+      error_message = "Gateway API ${local.version} manifests checksum mismatch: expected ${coalesce(local.expected_sha256, "none")}, got ${coalesce(local.content_sha256, "none")}"
+    }
+  }
+}
+
 resource "kubectl_manifest" "this" {
   for_each = local.manifests
 
@@ -10,7 +21,7 @@ resource "kubectl_manifest" "this" {
   apply_only = var.keep_crds_on_destroy
 
   dynamic "wait_for" {
-    for_each = strcontains(each.key, "/customresourcedefinitions/") ? [1] : []
+    for_each = startswith(each.key, "CustomResourceDefinition/") ? [1] : []
 
     content {
       condition {
