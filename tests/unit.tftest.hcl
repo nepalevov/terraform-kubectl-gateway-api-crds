@@ -43,7 +43,7 @@ run "latest_bundled_version_is_the_default" {
 
   assert {
     condition = strcontains(
-      kubectl_manifest.this["/apis/apiextensions.k8s.io/v1/customresourcedefinitions/gateways.gateway.networking.k8s.io"].yaml_body,
+      kubectl_manifest.this["CustomResourceDefinition/gateways.gateway.networking.k8s.io"].yaml_body,
       "gateway.networking.k8s.io/bundle-version: ${jsondecode(file("manifests/index.json")).latest}\n"
     )
     error_message = "without a pinned version, the gateways CRD is expected to be the latest bundled (marked `latest` in manifests/index.json)"
@@ -59,7 +59,7 @@ run "pinned_version_is_used" {
 
   assert {
     condition = strcontains(
-      kubectl_manifest.this["/apis/apiextensions.k8s.io/v1/customresourcedefinitions/gateways.gateway.networking.k8s.io"].yaml_body,
+      kubectl_manifest.this["CustomResourceDefinition/gateways.gateway.networking.k8s.io"].yaml_body,
       "gateway.networking.k8s.io/bundle-version: ${var.bundled_version}\n"
     )
     error_message = "the gateways CRD is expected to be exactly the pinned version"
@@ -71,9 +71,28 @@ run "only_crds_wait_for_establishment" {
 
   assert {
     condition = alltrue([
-      for k, r in kubectl_manifest.this : length(r.wait_for) == (strcontains(k, "/customresourcedefinitions/") ? 1 : 0)
+      for k, r in kubectl_manifest.this : length(r.wait_for) == (startswith(k, "CustomResourceDefinition/") ? 1 : 0)
     ])
     error_message = "every CRD (and nothing else) is expected to wait for the Established condition"
+  }
+}
+
+run "every_document_is_planned" {
+  command = plan
+
+  assert {
+    # the regex counts top-level `kind:` lines directly
+    condition     = length(kubectl_manifest.this) == length(regexall("(?m)^kind:", file("manifests/${jsondecode(file("manifests/index.json")).latest}.yaml")))
+    error_message = "the number of planned manifests must exactly match the file"
+  }
+}
+
+run "keys_are_kind_and_name" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for k in keys(kubectl_manifest.this) : can(regex("^[A-Za-z]+/[^/]+$", k))])
+    error_message = "every key is expected to have the form <Kind>/<name>, got: ${join(", ", keys(kubectl_manifest.this))}"
   }
 }
 
@@ -255,7 +274,7 @@ run "tampered_download_of_a_bundled_version_is_rejected" {
   }
 
   expect_failures = [
-    data.kubectl_file_documents.this[0],
+    terraform_data.checksum[0],
     check.remote_manifests_already_bundled # ignore the "already bundled" check
   ]
 }
@@ -277,7 +296,7 @@ run "wrong_explicit_sha256_is_rejected" {
     }
   }
 
-  expect_failures = [data.kubectl_file_documents.this[0]]
+  expect_failures = [terraform_data.checksum[0]]
 }
 
 run "matching_explicit_sha256_is_accepted" {

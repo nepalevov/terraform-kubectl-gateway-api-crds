@@ -62,14 +62,15 @@ module "gateway_api_crds" {
 | ---- | ------- |
 | <a name="provider_http"></a> [http](#provider\_http) | >= 3.4 |
 | <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | >= 2.1 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
 
 ## Resources
 
 | Name | Type |
 | ---- | ---- |
 | [kubectl_manifest.this](https://registry.terraform.io/providers/alekc/kubectl/latest/docs/resources/manifest) | resource |
+| [terraform_data.checksum](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [http_http.this](https://registry.terraform.io/providers/hashicorp/http/latest/docs/data-sources/http) | data source |
-| [kubectl_file_documents.this](https://registry.terraform.io/providers/alekc/kubectl/latest/docs/data-sources/file_documents) | data source |
 
 ## Inputs
 
@@ -115,6 +116,14 @@ To remove them, either run `kubectl delete crd <name>` yourself, or set `keep_cr
 Kubernetes provider requires CRDs to exist at **plan** time, so if you're deploying Gateway API objects (`Gateway`/`HTTPRoute`/etc) from the same Terraform code, apply this module first (e.g. `terraform apply -target=module.gateway_api_crds`) or consider using `kubectl_manifest` for your `Gateway`/`HTTPRoute` objects.
 
 It's also a good idea to reference the `gateway_api_version` output in the `depends_on` to order resources installation after the CRDs
+
+### Can I use `depends_on` on the module call?
+
+Yes, with bundled manifests, e.g `depends_on = [module.eks]` works fine.
+
+It does **not** work with remote manifests (`manifests_source = "remote"`), or with a `gateway_api_version` that is only known after apply (for example, taken from another resource's output). Terraform can't read the manifests during plan and fails with `Invalid for_each argument`
+
+In that cases, either use the bundled manifests with a static `gateway_api_version`, or apply the dependency first (`terraform apply -target=module.eks`) and then run a normal apply
 
 ### Why is my plan so large?
 

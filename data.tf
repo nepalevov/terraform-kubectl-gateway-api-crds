@@ -14,17 +14,3 @@ data "http" "this" {
     }
   }
 }
-
-# Splits the multi-document YAML into one document per object, keyed by API path
-data "kubectl_file_documents" "this" {
-  count = var.create ? 1 : 0
-
-  content = local.content
-
-  lifecycle {
-    precondition {
-      condition     = local.expected_sha256 == null || local.content_sha256 == local.expected_sha256
-      error_message = "Gateway API ${local.version} manifests checksum mismatch: expected ${coalesce(local.expected_sha256, "none")}, got ${coalesce(local.content_sha256, "none")}"
-    }
-  }
-}
